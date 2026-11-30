@@ -60,6 +60,28 @@ Other Firebase products: **Firestore** (offline persistence, immutable fingerpri
    - hybrid acceptance checks (ONLY_ON_DEVICE, ONLY_IN_CLOUD, PREFER_ON_DEVICE, fail-closed) plus a manual offline checklist.
    Anything not run shows as "not tested".
 
+## Measured results
+
+Measured on 2026-11-30 in Chrome on a CPU-only Windows laptop, using the 12 held-out notes in `data/bench-notes.json`. The full dated report is in [`public/benchmark-report.json`](public/benchmark-report.json).
+
+| Metric | Gemini Nano (on-device) | Gemini (cloud) |
+|---|---|---|
+| Notes completed | 12/12 | 12/12 |
+| Field accuracy, raw model output | 92% | 95% |
+| Field accuracy, after code checks | 93% | 95% |
+| Invented causes, raw → after checks | 3 → 0 | 0 → 0 |
+| Unsupported fixes, raw → after checks | 0 → 0 | 1 → 0 |
+| Safety status correct | 12/12 | 12/12 |
+| Planted secrets in fingerprints | 0/8 | 0/8 |
+| Median / P95 latency | 21.3 s / 22.4 s | 0.8 s / 1.3 s |
+
+Other measurements:
+- **Privacy audit:** 0 raw notes sent to the cloud out of 39 recorded AI calls.
+- **Outbound guard:** 210 requests scanned, none containing note text.
+- **Harder similarity set:** match precision 0.49, recall 0.98; clustering ARI 0.66. Feature similarity finds candidates, not causes.
+
+Small sample, single annotator, one machine. Treat differences of one or two notes as noise.
+
 ## Run locally
 
 Requires Node 20+ and desktop Chrome with built-in AI. On CPU-only machines that means 16 GB RAM, 4+ cores and 22 GB free disk.
