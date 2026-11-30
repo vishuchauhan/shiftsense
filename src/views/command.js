@@ -3,6 +3,7 @@ import { state, subscribe, families, clusters, pendingMine, telemetry, isSynthet
 import { familyEconomics, loadSettings, pareto } from "../economics.js";
 import { isPrivacyViolation } from "../routing.js";
 import { median } from "../stats.js";
+import { loadResults } from "../bench.js";
 import { esc, nice, moneyK, num, pct, secs, ago, tsMs, render } from "../ui/dom.js";
 import { icon } from "../ui/icons.js";
 import { kpi, panel, pageHead, badge, emptyState, callout } from "../ui/components.js";
@@ -12,9 +13,34 @@ export default {
   mount(el) {
     const draw = () => render(el, view());
     draw();
-    return subscribe(draw);
+    const unsub = subscribe(draw);
+    const onClick = (e) => {
+      const a = e.target.closest("[data-action]")?.dataset.action;
+      if (a === "tour-hide") { try { localStorage.setItem("ss_tour_hidden", "1"); } catch { /* ignore */ } draw(); }
+      if (a === "tour-show") { try { localStorage.removeItem("ss_tour_hidden"); } catch { /* ignore */ } draw(); }
+    };
+    el.addEventListener("click", onClick);
+    return () => { unsub(); el.removeEventListener("click", onClick); };
   },
 };
+
+/** Guided demo: each step is ticked from real application state, never pre-ticked. Dismissible. */
+function guide() {
+  let hidden = false;
+  try { hidden = localStorage.getItem("ss_tour_hidden") === "1"; } catch { /* ignore */ }
+  if (hidden) return `<div class="row mt" style="justify-content:flex-end"><button class="btn sm" data-action="tour-show">Show guided demo</button></div>`;
+  const tel = telemetry();
+  const steps = [
+    { done: state.pool.length > 0, label: "Load the synthetic demo network", href: "#/network", hint: "Network Intelligence → Load demo network" },
+    { done: state.cards.length > 0, label: "Write knowledge cards in the cloud from fingerprints", href: "#/knowledge", hint: "Knowledge Library → Write cards" },
+    { done: state.model.status === "ready", label: "Prepare Gemini Nano on this device", href: "#/operator", hint: "Operator Studio → Prepare model" },
+    { done: tel.some((e) => e.task === "extract_incident" && e.ok !== false), label: "Structure a shift note on-device and review it", href: "#/operator", hint: "Operator Studio → Structure on-device" },
+    { done: false, label: "Explore downtime economics and the cooperation model", href: "#/economics", hint: "Economic Intelligence · Cooperative Intelligence" },
+    { done: Object.keys(loadResults()).length > 0, label: "Check privacy evidence and run the benchmarks", href: "#/evaluation", hint: "Privacy Center · Evaluation Lab" },
+  ];
+  const n = steps.filter((x) => x.done).length;
+  return panel(`Guided demo · ${n}/${steps.length} done`, `<ol class="guide">${steps.map((x) => `<li class="${x.done ? "done" : ""}"><a href="${x.href}">${x.done ? icon("check") : ""}${esc(x.label)}</a><span class="muted small">${esc(x.hint)}</span></li>`).join("")}</ol>`, { sub: "Steps tick from what you have actually done in this browser", actions: `<button class="btn sm" data-action="tour-hide" aria-label="Hide guided demo">Hide</button>`, cls: "mt2" });
+}
 
 function view() {
   const pool = state.pool;
@@ -36,7 +62,7 @@ function view() {
 
   if (!pool.length) {
     return pageHead("Command Center", "Operational overview of the industrial knowledge network.") +
-      emptyState("The shared network is empty", "Load the synthetic demo network in Network Intelligence, or share an incident from Operator Studio.", `<a class="btn primary" href="#/network">${icon("network")}Open Network Intelligence</a>`);
+      emptyState("The shared network is empty", "Load the synthetic demo network in Network Intelligence, or share an incident from Operator Studio.", `<a class="btn primary" href="#/network">${icon("network")}Open Network Intelligence</a>`) + guide();
   }
 
   const byEquip = Object.entries(pool.reduce((m, p) => ((m[p.equipment_type] = (m[p.equipment_type] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]);
@@ -49,6 +75,7 @@ function view() {
 
   return `
   ${pageHead("Command Center", `Overview of ${num(pool.length)} approved incidents across ${sites.size} sites. ${synthetic ? `${synthetic} records are synthetic demo data.` : ""}`)}
+  ${guide()}
   <div class="grid g6">
     ${kpi("Shared incidents", num(pool.length), `${synthetic} synthetic · ${pool.length - synthetic} live`)}
     ${kpi("Participating sites", num(sites.size), "pseudonymous site tokens")}

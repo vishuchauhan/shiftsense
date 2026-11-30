@@ -3,21 +3,25 @@
 // One-shot, two plants, actions C (contribute) / D (withhold). Payoff to a plant:
 //   both contribute (C,C):  V − c − r + s + b + k
 //   I contribute, other withholds (C,D):  −c − r + s
-//   I withhold, other contributes (D,C):  V + f
+//   I withhold, other contributes (D,C):  V·(1 − g) + f
 //   both withhold (D,D):  0
 // V  value of the knowledge I receive          c  cost of preparing a contribution
 // r  perceived confidentiality risk            s  contribution incentive (ShiftSense credits / analytics)
 // b  network participation benefit            k  reciprocal cooperation value (only when both share)
 // f  extra benefit from free-riding
+// g  share of the knowledge value reserved for contributors (non-critical analytics unlocked by
+//    contribution tiers). Safety knowledge stays free, so g < 1. Withholders receive V·(1 − g).
 // These are modelling assumptions for exploration, not measured values.
 import { rng, gini, mean } from "./stats.js";
 
-export const DEFAULT_PARAMS = { V: 10, c: 3, r: 4, s: 0, b: 1, k: 1, f: 1 };
+const sd = (a) => { const m = mean(a); return a.length > 1 ? Math.sqrt(a.reduce((t, x) => t + (x - m) ** 2, 0) / (a.length - 1)) : 0; };
+
+export const DEFAULT_PARAMS = { V: 10, c: 3, r: 4, s: 0, b: 1, k: 1, f: 1, g: 0 };
 
 export function payoffMatrix(p) {
   const CC = p.V - p.c - p.r + p.s + p.b + p.k;
   const CD = -p.c - p.r + p.s;
-  const DC = p.V + p.f;
+  const DC = p.V * (1 - (p.g || 0)) + p.f;
   const DD = 0;
   // matrix[myAction][theirAction] = [mine, theirs]
   return { C: { C: [CC, CC], D: [CD, DC] }, D: { C: [DC, CD], D: [DD, DD] } };
@@ -80,7 +84,7 @@ export const STRATEGIES = {
  * Multi-plant repeated game.
  * Per round, with k of the other m = N−1 plants contributing (share = k/m):
  *   contribute: V·share − c − r + s + (b + k)·share
- *   withhold:   V·share + f·share
+ *   withhold:   V·(1 − g)·share + f·share
  * With two plants this is exactly the matrix above.
  *
  * Strategies (decided from the previous round):
@@ -101,6 +105,7 @@ export function simulate({ plants = 6, rounds = 30, strategies, params = DEFAULT
   const contributions = Array(N).fill(0);
   const freeRides = Array(N).fill(0);
   let stock = 0;
+  let incentivePaid = 0, incentivePaidDisc = 0;
   const series = { coop: [], welfare: [], stock: [] };
 
   for (let t = 0; t < rounds; t++) {
@@ -121,11 +126,12 @@ export function simulate({ plants = 6, rounds = 30, strategies, params = DEFAULT
     let welfare = 0;
     acts.forEach((c, i) => {
       const share = acts.filter((x, j) => j !== i && x).length / m;
-      const u = params.V * share + (c ? -params.c - params.r + params.s + (params.b + params.k) * share : params.f * share);
+      const g = params.g || 0;
+      const u = c ? params.V * share - params.c - params.r + params.s + (params.b + params.k) * share : params.V * (1 - g) * share + params.f * share;
       cum[i] += u;
       disc[i] += Math.pow(delta, t) * u;
       welfare += u;
-      if (c) contributions[i]++;
+      if (c) { contributions[i]++; incentivePaid += params.s || 0; incentivePaidDisc += Math.pow(delta, t) * (params.s || 0); }
       else if (share > 0) freeRides[i]++;
     });
     const nC = acts.filter(Boolean).length;
@@ -138,16 +144,24 @@ export function simulate({ plants = 6, rounds = 30, strategies, params = DEFAULT
 
   const byStrategy = {};
   strat.forEach((s, i) => (byStrategy[s] ||= []).push(cum[i]));
+  const participantUtility = cum.reduce((t, x) => t + x, 0);
+  const participantDisc = disc.reduce((t, x) => t + x, 0);
   return {
     series,
     plants: strat.map((s, i) => ({ id: i + 1, strategy: s, cumulative: cum[i], discounted: disc[i], contributions: contributions[i], freeRides: freeRides[i] })),
     byStrategy: Object.fromEntries(Object.entries(byStrategy).map(([s, v]) => [s, mean(v)])),
     totals: {
       cooperationRate: mean(series.coop),
-      collectiveUtility: cum.reduce((t, x) => t + x, 0),
-      discountedWelfare: disc.reduce((t, x) => t + x, 0),
+      // Participant utility includes incentives received; the incentive is a cost to whoever funds it.
+      participantUtility,
+      incentiveCost: incentivePaid,
+      netSocialWelfare: participantUtility - incentivePaid,
+      discountedParticipantUtility: participantDisc,
+      discountedNetWelfare: participantDisc - incentivePaidDisc,
       finalStock: stock,
-      utilityGini: gini(cum.map((x) => x - Math.min(0, ...cum))),
+      // Utilities can be negative, so a Gini coefficient is not meaningful for them. Report spread instead.
+      utilitySpread: { min: Math.min(...cum), max: Math.max(...cum), sd: sd(cum) },
+      // Contribution counts are non-negative, so the Gini coefficient is valid here.
       contributionGini: gini(contributions),
       freeRideRate: freeRides.reduce((t, x) => t + x, 0) / (N * rounds),
     },
@@ -156,19 +170,73 @@ export function simulate({ plants = 6, rounds = 30, strategies, params = DEFAULT
 
 /** Payoff gain from contributing vs withholding, given the share of others contributing. */
 function gain(p, share) {
-  return -p.c - p.r + p.s + (p.b + p.k) * share - p.f * share;
+  return -p.c - p.r + p.s + (p.b + p.k) * share - p.f * share + p.V * (p.g || 0) * share;
 }
 
 /**
- * Compare baseline (no incentive, raw-sharing privacy risk) with the ShiftSense mechanism
- * (contribution incentive s, and privacy risk reduced by the deterministic fingerprint filter).
- * The size of the risk reduction is a scenario assumption, not a measured guarantee.
+ * Four mechanism scenarios with the same simulation settings:
+ *   baseline        no incentive, full confidentiality risk, all value shared with everyone
+ *   privacy only    risk × (1 − privacyReduction)
+ *   incentives only incentive s and contributor-reserved share g
+ *   combined        both
+ * The size of each effect is a scenario assumption, not a measured value.
  */
-export function compareMechanisms(opts, { incentive = 5, privacyReduction = 0.6 } = {}) {
-  const base = { ...opts.params, s: 0 };
-  const mech = { ...opts.params, s: incentive, r: opts.params.r * (1 - privacyReduction) };
+export function mechanismParams(params, { incentive = 5, privacyReduction = 0.6, gating = 0.3 } = {}) {
+  const base = { ...params, s: 0, g: 0 };
   return {
-    baseline: { params: base, matrix: analyze(payoffMatrix(base)), sim: simulate({ ...opts, params: base }) },
-    shiftsense: { params: mech, matrix: analyze(payoffMatrix(mech)), sim: simulate({ ...opts, params: mech }) },
+    baseline: base,
+    privacy: { ...base, r: params.r * (1 - privacyReduction) },
+    incentives: { ...base, s: incentive, g: gating },
+    combined: { ...base, s: incentive, g: gating, r: params.r * (1 - privacyReduction) },
   };
+}
+export const SCENARIO_LABELS = { baseline: "Baseline", privacy: "Privacy filter only", incentives: "Incentives only", combined: "ShiftSense (combined)" };
+
+export function compareScenarios(opts, mech) {
+  const P = mechanismParams(opts.params, mech);
+  return Object.fromEntries(Object.entries(P).map(([k, p]) => [k, { params: p, matrix: analyze(payoffMatrix(p)), sim: simulate({ ...opts, params: p }) }]));
+}
+
+/** Backwards-compatible two-way comparison. */
+export function compareMechanisms(opts, mech = {}) {
+  const r = compareScenarios(opts, mech);
+  return { baseline: r.baseline, shiftsense: r.combined };
+}
+
+/** Repeat the simulation over many seeds and report mean and spread of the cooperation rate. */
+export function multiSeed(opts, mech, seeds = 20) {
+  const P = mechanismParams(opts.params, mech);
+  const out = {};
+  for (const [k, p] of Object.entries(P)) {
+    const rates = [], welfare = [];
+    for (let i = 1; i <= seeds; i++) {
+      const sim = simulate({ ...opts, params: p, seed: i });
+      rates.push(sim.totals.cooperationRate);
+      welfare.push(sim.totals.netSocialWelfare);
+    }
+    out[k] = { meanCoop: mean(rates), sdCoop: sd(rates), minCoop: Math.min(...rates), maxCoop: Math.max(...rates), meanNetWelfare: mean(welfare), sdNetWelfare: sd(welfare), seeds };
+  }
+  return out;
+}
+
+/**
+ * Smallest incentive s that makes contributing dominant in the one-shot game (other parameters fixed):
+ *   contribute vs withhold when the other contributes:  V − c − r + s + b + k  ≥  V·(1 − g) + f
+ *   contribute vs withhold when the other withholds:    −c − r + s            ≥  0
+ * Weak dominance needs s ≥ threshold; strict dominance needs s > threshold.
+ */
+export function minIncentive(p) {
+  const g = p.g || 0;
+  const t1 = p.f + p.c + p.r - p.b - p.k - p.V * g;
+  const t2 = p.c + p.r;
+  return { threshold: Math.max(t1, t2, 0), whenOtherContributes: t1, whenOtherWithholds: t2 };
+}
+
+/** Is the setting vulnerable to free-riding? One-shot and in the simulation. */
+export function freeRiding(matrixAnalysis, sim) {
+  const oneShot = matrixAnalysis.T > matrixAnalysis.R; // withholding beats contributing when the other contributes
+  const others = Object.entries(sim.byStrategy).filter(([k]) => k !== "always_d").map(([, v]) => v);
+  const dAvg = sim.byStrategy.always_d;
+  const simulated = dAvg != null && others.length > 0 && dAvg > Math.max(...others) + 1e-6;
+  return { oneShot, simulated, withholdAvg: dAvg ?? null, bestOtherAvg: others.length ? Math.max(...others) : null };
 }

@@ -1,6 +1,8 @@
 // Application shell: sidebar, top bar, hash router, global status chips.
+import "./netguard.js"; // must stay first: wraps fetch/XHR before Firebase loads
 import "./style.css";
-import { state, start, subscribe, pendingMine } from "./state.js";
+import { state, start, subscribe, pendingMine, modelState, update } from "./state.js";
+import { deviceAvailability } from "./ai.js";
 import { icon, BRAND } from "./ui/icons.js";
 import { esc } from "./ui/dom.js";
 import { toast } from "./ui/components.js";
@@ -89,11 +91,10 @@ function renderChips() {
   const net = document.getElementById("netChip");
   net.className = `chip ${state.online ? "green" : "red"}`;
   net.innerHTML = `${icon(state.online ? "online" : "offline")}${state.online ? "Online" : "Offline"}`;
-  const m = state.model;
+  const st = modelState();
   const mc = document.getElementById("modelChip");
-  const label = { ready: "Gemini Nano ready", downloading: `Model ${m.progress}%`, warming: "Warming up", unavailable: "Model unavailable", not_prepared: "Model not prepared" }[m.status] || m.status;
-  mc.className = `chip hide-sm ${m.status === "ready" ? "green" : m.status === "unavailable" ? "red" : m.status === "not_prepared" ? "" : "amber"}`;
-  mc.innerHTML = `${icon("cpu")}${label}`;
+  mc.className = `chip hide-sm ${st.tone === "amber" ? "" : st.tone}`;
+  mc.innerHTML = `${icon("cpu")}Nano: ${esc(st.label)}`;
   const pend = pendingMine();
   const sc = document.getElementById("syncChip");
   sc.className = `chip hide-sm ${pend ? "amber" : state.poolFromCache ? "" : "green"}`;
@@ -119,6 +120,7 @@ function route() {
 
 shell();
 start();
+deviceAvailability().then((a) => update({ model: { ...state.model, availability: a } }));
 subscribe(renderChips);
 renderChips();
 addEventListener("hashchange", route);

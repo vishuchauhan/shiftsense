@@ -8,9 +8,10 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --import ./tests/register.mjs --test tests/suite.test.mjs",
+    "test": "node --import ./tests/register.mjs --test tests/suite.test.mjs tests/rules.test.mjs",
     "audit": "npm audit --omit=dev",
-    "deploy": "npm run test && npm run build && firebase deploy --only hosting,firestore:rules"
+    "deploy": "npm run test && npm run build && firebase deploy --only hosting,firestore:rules",
+    "rules": "node scripts/gen-rules.mjs"
   },
   "dependencies": {
     "firebase": "^13.0.0"

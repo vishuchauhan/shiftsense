@@ -1,4 +1,6 @@
 // Downtime economics. Deterministic arithmetic only: no AI, no invented probabilities.
+import { rng } from "./stats.js";
+
 // All plant-specific costs stay in this browser (localStorage) and are never synced.
 //
 // Downtime comes from fingerprint downtime bands, so every figure is a RANGE:
@@ -64,6 +66,7 @@ export function familyEconomics(families, settings = DEFAULT_SETTINGS) {
       equipment_type: f.equipment_type,
       incidents: f.members.length,
       open: f.members.filter((m) => m.status !== "resolved").length,
+      safetyFlags: f.members.filter((m) => m.safety_flag === true).length,
       ratePerMin: rate,
       minutes: mins,
       openEnded,
@@ -93,14 +96,14 @@ export function pareto(rows) {
  */
 export function sensitivity(families, settings = DEFAULT_SETTINGS, { topK = 2 } = {}) {
   const scenarios = [
-    { id: "low-0.5", label: "Low downtime, costs ×0.5", band: "low", mult: 0.5 },
-    { id: "low-1", label: "Low downtime, base costs", band: "low", mult: 1 },
-    { id: "mid-0.5", label: "Midpoint, costs ×0.5", band: "mid", mult: 0.5 },
-    { id: "mid-1", label: "Midpoint, base costs", band: "mid", mult: 1 },
-    { id: "mid-1.5", label: "Midpoint, costs ×1.5", band: "mid", mult: 1.5 },
-    { id: "high-1", label: "High downtime, base costs", band: "high", mult: 1 },
-    { id: "high-1.5", label: "High downtime, costs ×1.5", band: "high", mult: 1.5 },
-    { id: "flat", label: "Same cost for every machine", band: "mid", flat: true },
+    { id: "low-0.5", short: "Low ×0.5", label: "Low downtime, costs ×0.5", band: "low", mult: 0.5 },
+    { id: "low-1", short: "Low", label: "Low downtime, base costs", band: "low", mult: 1 },
+    { id: "mid-0.5", short: "Mid ×0.5", label: "Midpoint, costs ×0.5", band: "mid", mult: 0.5 },
+    { id: "mid-1", short: "Mid", label: "Midpoint, base costs", band: "mid", mult: 1 },
+    { id: "mid-1.5", short: "Mid ×1.5", label: "Midpoint, costs ×1.5", band: "mid", mult: 1.5 },
+    { id: "high-1", short: "High", label: "High downtime, base costs", band: "high", mult: 1 },
+    { id: "high-1.5", short: "High ×1.5", label: "High downtime, costs ×1.5", band: "high", mult: 1.5 },
+    { id: "flat", short: "Flat cost", label: "Same cost for every machine", band: "mid", flat: true },
   ];
   const rows = familyEconomics(families, settings);
   const avgRate = rows.length ? rows.reduce((t, r) => t + r.ratePerMin, 0) / rows.length : 0;
@@ -124,29 +127,100 @@ export function sensitivity(families, settings = DEFAULT_SETTINGS, { topK = 2 } 
   return { scenarios, summary: summary.sort((a, b) => a.worstRank - b.worstRank || a.bestRank - b.bestRank) };
 }
 
+/** Benefit used for allocation: net benefit when an intervention cost is entered, otherwise gross avoided loss. */
+function allocBenefit(r) {
+  return r.netBenefit ? { value: r.netBenefit.mid, kind: "net" } : { value: r.avoided.mid, kind: "gross" };
+}
+
 /**
- * Resource allocation scenario: with a budget of engineering hours, pick families by benefit per hour (greedy).
- * Benefit = net benefit midpoint if an intervention cost is given, otherwise avoided-loss midpoint.
+ * Exact 0–1 knapsack over engineering hours: choose the set of families that maximises total benefit
+ * without exceeding the budget. Hours are whole numbers (rounded up), so dynamic programming over hours
+ * is exact. Families with benefit ≤ 0 are never selected.
+ * Safety obligations are NOT part of this optimisation: they are listed separately and must be handled regardless of payback.
  */
 export function allocate(rows, budgetHours) {
-  const ranked = rows
-    .map((r) => {
-      const benefit = r.netBenefit ? r.netBenefit.mid : r.avoided.mid;
-      return { ...r, benefit, perHour: benefit / Math.max(1, r.hours) };
-    })
-    .sort((a, b) => b.perHour - a.perHour);
-  let left = budgetHours;
-  const chosen = [];
-  for (const r of ranked) {
-    if (r.benefit > 0 && r.hours <= left) {
-      chosen.push(r.id);
-      left -= r.hours;
+  const B = Math.max(0, Math.floor(budgetHours));
+  const items = rows.map((r) => {
+    const { value, kind } = allocBenefit(r);
+    const hours = Math.max(1, Math.ceil(r.hours));
+    return { ...r, hours, benefit: value, benefitKind: kind, perHour: value / hours, eligible: value > 0 };
+  });
+  const cand = items.filter((i) => i.eligible);
+  // dp[h] = best value with capacity h; keep[i][h] = item i taken at capacity h
+  const dp = new Float64Array(B + 1);
+  const keep = cand.map(() => new Uint8Array(B + 1));
+  cand.forEach((it, i) => {
+    for (let h = B; h >= it.hours; h--) {
+      const v = dp[h - it.hours] + it.benefit;
+      if (v > dp[h] + 1e-9) { dp[h] = v; keep[i][h] = 1; }
     }
+  });
+  const chosen = new Set();
+  let h = B;
+  for (let i = cand.length - 1; i >= 0; i--) if (keep[i][h]) { chosen.add(cand[i].id); h -= cand[i].hours; }
+  const ranked = items.map((r) => ({ ...r, selected: chosen.has(r.id) })).sort((a, b) => Number(b.selected) - Number(a.selected) || b.benefit - a.benefit);
+  const sel = ranked.filter((r) => r.selected);
+  return {
+    method: "exact 0–1 knapsack (dynamic programming over whole hours)",
+    ranked,
+    hoursUsed: sel.reduce((t, r) => t + r.hours, 0),
+    benefit: sel.reduce((t, r) => t + r.benefit, 0),
+    excludedNegative: items.filter((i) => !i.eligible).map((i) => i.id),
+    usesGross: sel.some((r) => r.benefitKind === "gross"),
+    greedy: greedyAllocate(items, B),
+  };
+}
+
+/** Greedy by benefit per hour, kept only to show where it differs from the exact answer. */
+export function greedyAllocate(items, B) {
+  let left = B; const chosen = [];
+  for (const r of [...items].filter((i) => i.eligible).sort((a, b) => b.perHour - a.perHour)) if (r.hours <= left) { chosen.push(r.id); left -= r.hours; }
+  return { chosen, benefit: items.filter((i) => chosen.includes(i.id)).reduce((t, r) => t + r.benefit, 0) };
+}
+
+/** Brute force for tests: every subset (n ≤ 20). */
+export function bruteForceBest(items, B) {
+  let best = 0;
+  const n = items.length;
+  for (let m = 0; m < 1 << n; m++) {
+    let h = 0, v = 0;
+    for (let i = 0; i < n; i++) if (m & (1 << i)) { h += items[i].hours; v += items[i].benefit; }
+    if (h <= B && v > best) best = v;
+  }
+  return best;
+}
+
+/** Families with any safety-flagged incident. These are obligations, handled outside the financial ranking. */
+export function safetyObligations(rows) {
+  return rows.filter((r) => r.safetyFlags > 0).map((r) => ({ id: r.id, title: r.title, safetyFlags: r.safetyFlags, incidents: r.incidents, open: r.open }));
+}
+
+/**
+ * Monte Carlo sensitivity with independent uncertainty per equipment type:
+ *   each equipment cost rate is multiplied by an independent factor drawn uniformly from [1 − spread, 1 + spread];
+ *   each family's downtime is drawn uniformly between its low and high band totals.
+ * Reports how often each family ranks first and in the top K. Seeded and reproducible.
+ */
+export function monteCarloSensitivity(families, settings = DEFAULT_SETTINGS, { draws = 500, spread = 0.5, topK = 2, seed = 7 } = {}) {
+  const rows = familyEconomics(families, settings);
+  const rand = rng(seed);
+  const equip = [...new Set(rows.map((r) => r.equipment_type))];
+  const top1 = Object.fromEntries(rows.map((r) => [r.id, 0]));
+  const topk = { ...top1 };
+  const rankSum = { ...top1 };
+  for (let d = 0; d < draws; d++) {
+    const mult = Object.fromEntries(equip.map((e) => [e, 1 - spread + 2 * spread * rand()]));
+    const vals = rows.map((r) => {
+      const mins = r.minutes.low + (r.minutes.high - r.minutes.low) * rand();
+      return { id: r.id, v: mins * r.ratePerMin * mult[r.equipment_type] };
+    }).sort((a, b) => b.v - a.v);
+    vals.forEach((x, i) => { rankSum[x.id] += i + 1; if (i === 0) top1[x.id]++; if (i < topK) topk[x.id]++; });
   }
   return {
-    ranked: ranked.map((r) => ({ ...r, selected: chosen.includes(r.id) })),
-    hoursUsed: budgetHours - left,
-    benefit: ranked.filter((r) => chosen.includes(r.id)).reduce((t, r) => t + r.benefit, 0),
+    draws, spread, topK, seed,
+    equipment: equip,
+    rows: rows.map((r) => ({ id: r.id, title: r.title, equipment_type: r.equipment_type, pTop1: top1[r.id] / draws, pTopK: topk[r.id] / draws, meanRank: rankSum[r.id] / draws }))
+      .sort((a, b) => b.pTopK - a.pTopK || a.meanRank - b.meanRank),
   };
 }
 

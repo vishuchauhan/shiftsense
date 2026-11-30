@@ -9,7 +9,7 @@
 | 1:35–1:55 | Knowledge Library | Wi-Fi on. A card with L1/L2/L3 badges, clickable evidence, "AI hypothesis" label |
 | 1:55–2:15 | Economic Intelligence | Frequency vs cost disagreement; sensitivity shows which priority is robust |
 | 2:15–2:35 | Cooperative Intelligence | Payoff matrix is a Prisoner's Dilemma; the mechanism raises cooperation in the repeated game |
-| 2:35–2:50 | Privacy Center / Evaluation Lab | Outbound payload inspector; 36/36 suite; benchmark table |
+| 2:35–2:50 | Privacy Center / Evaluation Lab | Outbound payload inspector; regression suite and canary self-test; benchmark table |
 | 2:50–3:00 | Close | "Private observations become shared industrial knowledge…" |
 
 Before recording: load the demo network, write cards, prepare the model (warm-up runs automatically), run both benchmarks, and close other ShiftSense tabs.

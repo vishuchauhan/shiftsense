@@ -1,7 +1,10 @@
 // Evaluation Lab: deterministic regression suite + live, measured model benchmarks. Untested = shown as untested.
 import { state, subscribe, telemetry } from "../state.js";
 import { runSuite } from "../evaluation-tests.js";
-import { NOTES, runBenchmark, loadResults, clearResults, verifierOnLabels } from "../bench.js";
+import { NOTES, runBenchmark, loadResults, clearResults, verifierOnLabels, buildReport, reportCSV, loadSavedReport } from "../bench.js";
+import { evaluateSimilarity } from "../simeval.js";
+import { AUTO_TESTS, MANUAL_TESTS, loadAcceptance, runAuto, setManual, clearAcceptance } from "../acceptance.js";
+import { clusters } from "../state.js";
 import { extractIncident, extractSyntheticInCloud } from "../ai.js";
 import { median, percentile, mean } from "../stats.js";
 import { esc, pct, secs, ago, num, render } from "../ui/dom.js";
@@ -9,18 +12,43 @@ import { panel, pageHead, btn, badge, callout, kpi, notTested, toast, confirmDia
 import { hbar } from "../ui/charts.js";
 
 let suite = null;
+let sim = null;
+let saved; // undefined = not loaded yet, null = none in this build
 let running = "";
+const download = (name, text, type) => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
 let progress = "";
 
 export default {
   mount(el) {
     const draw = () => render(el, view());
     if (!suite) suite = runSuite();
+    if (!sim) sim = evaluateSimilarity();
     draw();
+    if (saved === undefined) loadSavedReport().then((r) => { saved = r; draw(); });
+    const onChange = (e) => { if (e.target.dataset.manual) { setManual(e.target.dataset.manual, e.target.checked); draw(); } };
+    el.addEventListener("change", onChange);
     const unsub = subscribe(() => { if (!running) draw(); });
     const onClick = async (e) => {
       const a = e.target.closest("[data-action]")?.dataset.action;
       if (!a || running) return;
+      const stamp = new Date().toISOString().slice(0, 10);
+      if (a === "export-json") return download(`shiftsense-benchmark-${stamp}.json`, JSON.stringify(buildReport(), null, 2), "application/json");
+      if (a === "export-csv") return download(`shiftsense-benchmark-${stamp}.csv`, reportCSV(), "text/csv");
+      if (a === "acc-clear") { clearAcceptance(); return draw(); }
+      if (a.startsWith("acc-")) {
+        const id = a.slice(4);
+        running = "acc"; progress = id; draw();
+        const r = await runAuto(id, { modelReady: state.model.status === "ready", online: state.online, cluster: clusters()[0] });
+        running = ""; progress = "";
+        toast(`${AUTO_TESTS[id].title}: ${r.status}`, r.status === "pass" ? "green" : r.status === "skipped" ? "amber" : "red", 6000);
+        return draw();
+      }
       if (a === "rerun") { suite = runSuite(); toast("Regression suite re-run", "green"); return draw(); }
       if (a === "clear") { if (await confirmDialog("Clear benchmark results", "Deletes stored benchmark measurements from this browser.", { confirm: "Clear", danger: true })) { clearResults(); draw(); } return; }
       const split = el.querySelector("#split")?.value || "heldout";
@@ -35,7 +63,7 @@ export default {
       }
     };
     el.addEventListener("click", onClick);
-    return () => { unsub(); el.removeEventListener("click", onClick); };
+    return () => { unsub(); el.removeEventListener("click", onClick); el.removeEventListener("change", onChange); };
   },
 };
 
@@ -75,7 +103,9 @@ function view() {
     <div class="toolbar"><label class="field" style="flex-direction:row;align-items:center;gap:8px">Notes<select id="split"><option value="heldout">Held-out set (${NOTES.filter((n) => n.split === "heldout").length})</option><option value="dev">Development set (${NOTES.filter((n) => n.split === "dev").length})</option><option value="all">All (${NOTES.length})</option></select></label>
       ${btn(running === "on_device" ? `Running on-device ${progress}` : "Run on-device benchmark", { action: "bench-local", tone: "primary", ic: "zap", disabled: !!running })}
       ${btn(running === "cloud" ? `Running cloud ${progress}` : "Run cloud benchmark", { action: "bench-cloud", ic: "cloud", disabled: !!running })}
+      ${btn("Export JSON", { action: "export-json", tone: "sm", disabled: !(L || C) })}${btn("Export CSV", { action: "export-csv", tone: "sm", disabled: !(L || C) })}
       ${btn("Clear results", { action: "clear", tone: "sm" })}</div>
+    <p class="muted small">Results below are <b>session measurements</b> stored in this browser. A saved, dated report committed with the app is shown separately further down.</p>
     ${callout("neutral", "Fictional, labelled notes with planted names, machine IDs, volumes, prompt injections, safety events, unsuccessful fixes and similar-symptom/different-cause cases. The held-out set was written separately and never used to tune prompts or rules. On a CPU-only laptop the on-device run takes several minutes.", "info")}
     <div class="table-wrap mt"><table class="tbl"><thead><tr><th>Metric</th><th class="r">On-device (Gemini Nano)</th><th class="r">Cloud (Gemini)</th><th>Note</th></tr></thead><tbody>
       ${metric("Notes completed", L && `${L.completed}/${L.n}`, C && `${C.completed}/${C.n}`)}
@@ -107,6 +137,9 @@ function view() {
       ${volBroken.length ? callout("amber", `<b>Known trade-off:</b> the rules are conservative. In ${volBroken.length} note(s) a correct cause was reset to “unknown” because the note did not use a confirmation phrase:<ul>${volBroken.map((r) => `<li>${esc(r.id)}: ${esc(r.corrections.map((c) => `${c.field} ${c.from} → ${c.to}`).join("; "))}</li>`).join("")}</ul>Under-claiming a cause is preferred to inventing one. These cases are in the held-out set, so the rules were not tuned to them.`, "info") : callout("green", "No correct field was changed.", "check")}`)}
   </div>
 
+  ${savedPanel()}
+  ${similarityPanel()}
+  ${acceptancePanel()}
   ${panel("Deterministic regression suite", groups.map((g) => {
     const rs = suite.filter((r) => r.group === g);
     return `<div class="mt"><div class="row"><b>${esc(g)}</b>${badge(`${rs.filter((r) => r.pass).length}/${rs.length}`, rs.every((r) => r.pass) ? "green" : "red")}</div>
@@ -121,4 +154,40 @@ function view() {
     { key: "l", label: "Leaked", render: (r) => (r.ok ? (r.leaked.length ? badge(r.leaked.join(", "), "red") : "none") : esc(r.error || "")) },
     { key: "ms", label: "Time", align: "r", render: (r) => secs(r.ms) },
   ], [...(L?.rows || []).map((r) => ({ ...r, model: "on-device" })), ...(C?.rows || []).map((r) => ({ ...r, model: "cloud" }))]), { cls: "mt2" }) : ""}`;
+}
+
+
+function savedPanel() {
+  if (saved === undefined) return panel("Saved benchmark report", `<div class="skeleton"></div>`, { cls: "mt2" });
+  if (!saved) return panel("Saved benchmark report", `<p class="small">No saved report is included in this build. To add one: run both benchmarks on the held-out set, press <b>Export JSON</b>, save the file as <code>public/benchmark-report.json</code> and commit it. It will then appear here, dated, separately from session measurements.</p>`, { cls: "mt2", sub: "Evidence committed with the app" });
+  const row = (r) => r ? `<tr><td>${r.name === "cloud" ? "Cloud" : "On-device"}</td><td>${esc(r.split)}</td><td class="r">${r.completed}/${r.n}</td><td class="r">${pct(r.rawAccuracy)}</td><td class="r"><b>${pct(r.checkedAccuracy)}</b></td><td class="r">${r.safetyCorrect}/${r.completed}</td><td class="r">${r.secretsLeaked}/${r.secretsPlanted}</td><td class="r">${secs(r.medianMs)}</td><td class="r">${secs(r.p95Ms)}</td><td>${new Date(r.at).toLocaleString()}</td></tr>` : "";
+  return panel(`Saved benchmark report · ${new Date(saved.generated_at).toLocaleDateString()}`, `<div class="table-wrap"><table class="tbl"><thead><tr><th>Model</th><th>Split</th><th class="r">Completed</th><th class="r">Raw accuracy</th><th class="r">After checks</th><th class="r">Safety</th><th class="r">Secrets leaked</th><th class="r">Median</th><th class="r">P95</th><th>Run at</th></tr></thead><tbody>${row(saved.results.on_device)}${row(saved.results.cloud)}</tbody></table></div>
+    <p class="muted small mt">${esc(saved.note || "")} Environment: ${esc(saved.environment?.userAgent?.match(/Chrome\/[\d.]+/)?.[0] || "unknown")}.</p>`, { cls: "mt2", sub: "Committed evidence (public/benchmark-report.json), not this session" });
+}
+
+function similarityPanel() {
+  const r = sim, m = r.matching, c = r.clustering;
+  const f = (x) => (x == null ? "—" : x.toFixed(2));
+  return panel("Similarity and clustering on a harder evaluation set", `<div class="grid g4">
+      ${kpi("Match precision", f(m.precision), `${m.tp} true · ${m.fp} false matches at ≥ ${m.threshold}`, m.precision < 0.7 ? "amber" : "green")}
+      ${kpi("Match recall", f(m.recall), `${m.fn} same-mechanism pairs missed`)}
+      ${kpi("Clustering ARI", f(c.ari), `${c.clustersFound} clusters for ${r.dataset.families} true families · purity ${pct(c.purity)}`)}
+      ${kpi("Cluster pair F1", f(c.f1), `precision ${f(c.precision)} · recall ${f(c.recall)}`)}
+    </div>
+    ${callout("amber", `<b>What this shows:</b> feature similarity is good at finding candidates (high recall) but cannot tell apart mechanisms that share a machine and trigger, such as a loose hydraulic coupling and a misaligned die after a die change. That is why ShiftSense labels matches as “feature similarity, not proof of the same cause”, ranks evidence by verified outcomes, and keeps a person in the loop.`, "info")}
+    <details class="inspector mt"><summary>Highest-scoring errors</summary><ul class="small">${r.errors.map((e) => `<li>${esc(e.kind)}: ${esc(e.a)} – ${esc(e.b)} (score ${e.score.toFixed(2)})</li>`).join("")}</ul></details>
+    <p class="muted small mt">${r.dataset.incidents} fictional incidents in ${r.dataset.families} mechanism families, ${r.dataset.hardCases} marked as hard cases (data/similarity-eval.json, created ${esc(r.dataset.created)}). Written after the weights and thresholds were fixed and not used to tune them. Ground truth is the author's labelling.</p>`, { cls: "mt2", sub: "Deterministic, no AI · separate from the 45-incident demo network" });
+}
+
+function acceptancePanel() {
+  const acc = loadAcceptance();
+  const st = (s) => badge(s, s === "pass" ? "green" : s === "skipped" ? "amber" : "red");
+  return panel("Hybrid acceptance tests", `<div class="grid g2">
+    <div><b class="small">Automated (call the real models; source read from the SDK)</b>
+      <div class="list mt">${Object.entries(AUTO_TESTS).map(([id, t]) => { const r = acc.auto[id]; return `<div class="list-item"><div class="grow"><b class="small">${esc(t.title)}</b> ${badge(t.mode, t.mode === "ONLY_ON_DEVICE" ? "green" : t.mode === "ONLY_IN_CLOUD" ? "blue" : "amber")}
+        <div class="muted small">${r ? `${st(r.status)} ${esc(r.detail)} · ${ago(r.at)} ${esc(r.ua || "")}` : "not run"}</div></div>${btn(running === "acc" && progress === id ? "Running…" : "Run", { action: "acc-" + id, tone: "sm", disabled: !!running })}</div>`; }).join("")}</div></div>
+    <div><b class="small">Manual (confirmed by the tester, not measured by the app)</b>
+      <div class="list mt">${MANUAL_TESTS.map(([id, text]) => `<label class="list-item check"><input type="checkbox" data-manual="${id}" ${acc.manual[id] ? "checked" : ""}/><span class="grow small">${esc(text)}${acc.manual[id] ? `<span class="muted"> · confirmed ${ago(acc.manual[id].at)}</span>` : ""}</span></label>`).join("")}</div>
+      <p class="muted small mt">Duplicate credit (contribution scoring) and sync idempotency (one Firestore document per shared incident) are separate mechanisms and are tested separately. Step-by-step instructions are in docs/ACCEPTANCE_TESTS.md.</p></div>
+    </div><div class="row mt">${btn("Clear acceptance results", { action: "acc-clear", tone: "sm" })}</div>`, { cls: "mt2", sub: "Each result is stored with its time and Chrome version" });
 }

@@ -149,3 +149,13 @@ export async function explainEvidence(note, selected, items) {
   const text = await timed("explain_evidence", model, `OPERATOR NOTE:\n${note}\n\nEVIDENCE ITEMS:\n${list}`, "raw_note");
   return JSON.parse(text);
 }
+
+/**
+ * PREFER_ON_DEVICE: a short plain-language summary of a failure family, written from fingerprints only.
+ * Input is non-sensitive, so the SDK may fall back to the cloud when Gemini Nano is not available.
+ * The telemetry log records which one actually ran.
+ */
+export async function summarizeFamily(payload) {
+  const prompt = `Write two short sentences for a maintenance supervisor describing this recurring equipment failure pattern. Use only the data below. Do not invent causes or fixes.\n\nData (privacy-filtered fingerprints):\n${JSON.stringify(payload)}`;
+  return timed("shareable_summary", shareableModel, prompt, "fingerprints");
+}

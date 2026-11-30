@@ -40,10 +40,25 @@ Other Firebase products: **Firestore** (offline persistence, immutable fingerpri
 2. **Operator Studio**: capture with draft autosave, on-device structuring, code-check corrections, editable fields, a private-vs-shareable comparison, fix verification, approval, offline queue, and state-aware insight (safety, resolved, monitoring, unresolved). Manual capture is available when the model is not.
 3. **Network Intelligence**: filterable incident explorer, code-found families, a cross-site recurrence matrix, and drill-down with feature-similarity breakdowns.
 4. **Knowledge Library**: cards with L1 citation integrity, L2 claim/evidence consistency and L3 human review (generated → reviewed → approved), versioning, and clickable evidence.
-5. **Economic Intelligence**: low/mid/high exposure from downtime bands (the open-ended band uses an explicit cap), equipment-specific costs, Pareto, frequency vs cost, sensitivity across 8 scenarios, intervention net benefit, allocation under an hours budget, and the value of knowledge reuse (measured events vs assumptions).
-6. **Cooperative Intelligence**: contribution score `K = 100·(0.30Q + 0.25N + 0.30V + 0.15R)` with reasons, a site ledger, an interactive payoff matrix (best responses, dominant strategies, pure and mixed Nash equilibria, game type), and a seeded repeated-game simulator comparing baseline with the ShiftSense mechanism.
-7. **Privacy Center**: architecture, routing policy, data inventory, outbound payload inspector, inference history, blocked events, privacy tests, data controls and limitations.
-8. **Evaluation Lab**: a 36-test deterministic suite and a live on-device vs cloud benchmark on labelled fictional notes (dev and held-out), measuring accuracy, hallucination, leakage, safety and latency. Anything not run shows as "not tested".
+5. **Economic Intelligence**:
+   - historical burden as low/mid/high exposure from downtime bands (the open-ended band uses an explicit cap), with equipment-specific costs;
+   - Pareto and frequency vs cost;
+   - a sensitivity heatmap and a seeded Monte Carlo with independent cost uncertainty per equipment type;
+   - gross vs net benefit, and exact 0–1 knapsack allocation under an hours budget, with safety obligations listed outside the optimisation;
+   - the value of knowledge reuse (measured events vs assumptions).
+   See [ECONOMICS.md](docs/ECONOMICS.md).
+6. **Cooperative Intelligence**:
+   - contribution score `K = 100·(0.30Q + 0.25N + 0.30V + 0.15R)` with reasons, and a site ledger;
+   - an interactive payoff matrix: best responses, dominance, Nash equilibria, game type, the minimum incentive for weak and strict dominance, and free-riding flags;
+   - a seeded repeated-game simulator comparing four scenarios (baseline, privacy only, incentives only, combined), with participant utility, incentive cost and net social welfare kept separate, over 20 seeds.
+   See [GAME_THEORY.md](docs/GAME_THEORY.md).
+7. **Privacy Center**: architecture, routing policy, data inventory, an outbound request guard with a canary self-test, a payload inspector, inference history, blocked events, privacy tests, data controls and limitations.
+8. **Evaluation Lab**:
+   - a 57-test deterministic suite;
+   - a live on-device vs cloud benchmark on labelled fictional notes (dev and held-out), with JSON/CSV export and a separate panel for a committed, dated report;
+   - a harder similarity/clustering evaluation;
+   - hybrid acceptance checks (ONLY_ON_DEVICE, ONLY_IN_CLOUD, PREFER_ON_DEVICE, fail-closed) plus a manual offline checklist.
+   Anything not run shows as "not tested".
 
 ## Run locally
 
@@ -53,7 +68,8 @@ Requires Node 20+ and desktop Chrome with built-in AI. On CPU-only machines that
 npm install
 cp .env.example .env.local     # optional: fixed App Check debug token for localhost
 npm run dev                    # http://localhost:5173
-npm test                       # deterministic suite (36 tests)
+npm test                       # 57-test suite + 10 rules/vocabulary checks
+npm run rules                  # regenerate firestore.rules from shared/vocabulary.json
 npm run build && npm run preview   # test the production build
 ```
 
@@ -62,10 +78,10 @@ Firebase setup (one time):
 2. **AI Logic** → Gemini Developer API.
 3. **App Check** → register the web app with Fraud Defense (reCAPTCHA Enterprise). Add your localhost debug token under *Manage debug tokens*.
 4. **Authentication** → enable Anonymous.
-5. **Firestore** → create a database and publish `firestore.rules`.
+5. **Firestore** → create a database and publish `firestore.rules` (generated; value-level validation).
 6. In the app: **Network Intelligence → Load demo network**, then **Knowledge Library → Write cards**, then **Operator Studio → Prepare model**.
 
-Deploy: `npm run deploy` (needs `firebase-tools` and `firebase login`). Add your hosting domains to the reCAPTCHA key.
+Deploy: see [DEPLOYMENT.md](docs/DEPLOYMENT.md) first (App Check enforcement, API-key restrictions, rules, cache). Then `npm run deploy` (needs `firebase-tools` and `firebase login`).
 
 ## Documentation
 
@@ -74,11 +90,15 @@ Deploy: `npm run deploy` (needs `firebase-tools` and `firebase login`). Add your
 - [Synthetic datasets](docs/DATASETS.md)
 - [Benchmark methodology](docs/BENCHMARK.md)
 - [Known limitations](docs/LIMITATIONS.md)
+- [Game-theory model](docs/GAME_THEORY.md)
+- [Economic model](docs/ECONOMICS.md)
+- [Acceptance tests](docs/ACCEPTANCE_TESTS.md)
+- [Deployment review](docs/DEPLOYMENT.md)
 - [Demo walkthrough](docs/DEMO.md)
 
 ## Honest scope
 
-This is a deployment-quality prototype, not independently validated enterprise software. The demo plants are synthetic. Anonymous sign-in is not a production identity model. Fingerprints are pseudonymized, not anonymous. Android is out of scope for this submission.
+This is a demonstration-quality prototype, not validated enterprise software. The demo plants are synthetic. Anonymous sign-in is not a production identity model. Fingerprints are pseudonymized, not anonymous. Android is out of scope for this submission.
 
 ## License
 

@@ -6,12 +6,16 @@ import { clusterFingerprints } from "./clustering.js";
 import { checkCitations, checkEvidenceConsistency } from "./citations.js";
 import { scoreRecords } from "./contribution.js";
 import { median, percentile } from "./stats.js";
-import { familyEconomics, pareto, DEFAULT_SETTINGS } from "./economics.js";
-import { payoffMatrix, analyze, simulate, DEFAULT_PARAMS } from "./gametheory.js";
+import { familyEconomics, pareto, allocate, bruteForceBest, safetyObligations, monteCarloSensitivity, DEFAULT_SETTINGS } from "./economics.js";
+import { payoffMatrix, analyze, simulate, minIncentive, compareScenarios, multiSeed, DEFAULT_PARAMS } from "./gametheory.js";
+import { rng } from "./stats.js";
 import { buildInsight, validateExplanation } from "./recommend.js";
 import { POLICY, isPrivacyViolation } from "./routing.js";
 import { cloudPayload, PAYLOAD_INCIDENT_KEYS } from "./payload.js";
 import DEMO from "../data/demo-network.json";
+import { cardFreshness, effectiveReview, cardIdFor } from "./freshness.js";
+import { buildSentinels, scanText, CANARY_PREFIX } from "./netguard.js";
+import { evaluateSimilarity, adjustedRand } from "./simeval.js";
 
 const SITE = "site_testsite";
 const base = { equipment_type: "hydraulic_press", symptoms: ["vibration"], trigger: "die_change", cause_category: "unknown", status: "unresolved", resolution_category: "none", downtime_minutes: 0, safety_flag: false };
@@ -176,7 +180,111 @@ export function runSuite() {
     return rows[0].minutes.high === 600 && rows[0].openEnded === 1;
   }));
 
+  out.push(t("Economics", "Knapsack allocation matches brute force on 200 random cases", () => {
+    const rand = rng(3); let bad = 0, beatsGreedy = 0;
+    for (let n = 0; n < 200; n++) {
+      const k = 3 + Math.floor(rand() * 7);
+      const rows = Array.from({ length: k }, (_, i) => ({ id: "f" + i, title: "f" + i, hours: 1 + Math.floor(rand() * 20), avoided: { mid: Math.round(rand() * 50000) - 5000 }, netBenefit: null }));
+      const B = 10 + Math.floor(rand() * 40);
+      const a = allocate(rows, B);
+      const items = rows.map((r) => ({ hours: r.hours, benefit: r.avoided.mid })).filter((x) => x.benefit > 0);
+      if (Math.abs(a.benefit - bruteForceBest(items, B)) > 1e-6 || a.hoursUsed > B) bad++;
+      if (a.benefit > a.greedy.benefit + 1e-6) beatsGreedy++;
+    }
+    return { pass: bad === 0, detail: `${200 - bad}/200 optimal; exact beat greedy in ${beatsGreedy} cases` };
+  }));
+  out.push(t("Economics", "Negative net benefit is never selected; net is used when a cost is entered", () => {
+    const rows = familyEconomics([{ id: "a", title: "a", equipment_type: "other", members: [{ downtime_bucket: "1_4h", status: "unresolved" }] }], { ...DEFAULT_SETTINGS, interventionCost: { a: 1e7 } });
+    const a = allocate(rows, 100);
+    return a.ranked[0].benefitKind === "net" && !a.ranked[0].selected && a.excludedNegative.includes("a");
+  }));
+  out.push(t("Economics", "Safety-flagged families are listed as obligations", () => {
+    const rows = familyEconomics([{ id: "s", title: "s", equipment_type: "other", members: [{ downtime_bucket: "none", status: "resolved", safety_flag: true }] }, { id: "n", title: "n", equipment_type: "other", members: [{ downtime_bucket: "1_4h", status: "resolved", safety_flag: false }] }]);
+    const o = safetyObligations(rows);
+    return o.length === 1 && o[0].id === "s";
+  }));
+  out.push(t("Economics", "Monte Carlo sensitivity is seeded and probabilities are valid", () => {
+    const fams = [{ id: "a", title: "a", equipment_type: "conveyor", members: [{ downtime_bucket: "1_4h" }] }, { id: "b", title: "b", equipment_type: "hydraulic_press", members: [{ downtime_bucket: "15_60m" }, { downtime_bucket: "15_60m" }] }];
+    const x = monteCarloSensitivity(fams, DEFAULT_SETTINGS, { draws: 200, seed: 5 }), y = monteCarloSensitivity(fams, DEFAULT_SETTINGS, { draws: 200, seed: 5 });
+    const sum1 = x.rows.reduce((t, r) => t + r.pTop1, 0);
+    return { pass: JSON.stringify(x) === JSON.stringify(y) && Math.abs(sum1 - 1) < 1e-9, detail: x.rows.map((r) => `${r.id}: P(1)=${r.pTop1.toFixed(2)}`).join(", ") };
+  }));
+
+  // ---- Knowledge freshness ----
+  {
+    const cl = clusterFingerprints(demoFp);
+    const c0 = cl[0];
+    const card = { id: cardIdFor(c0.signature), version: 2, all_evidence_ids: [...c0.evidence_ids], stats: structuredClone(c0.stats), review_status: "approved", reviewed_version: 2 };
+    out.push(t("Knowledge freshness", "A card matching its family is current and keeps its approval", () => {
+      const f = cardFreshness(card, cl);
+      return { pass: f.status === "current" && effectiveReview(card, f).approved === true, detail: `${card.id}: ${f.currentCount} incidents` };
+    }));
+    out.push(t("Knowledge freshness", "A new incident in the family makes the card stale and voids approval", () => {
+      const changed = cl.map((c) => (c === c0 ? { ...c, evidence_ids: [...c.evidence_ids, "LIVE-new"] } : c));
+      const f = cardFreshness(card, changed), e = effectiveReview(card, f);
+      return { pass: f.status === "stale" && f.added.includes("LIVE-new") && !e.approved && e.status === "outdated", detail: e.label };
+    }));
+    out.push(t("Knowledge freshness", "A change in verified fixes or safety flags is substantive", () => {
+      const changed = cl.map((c) => (c === c0 ? { ...c, stats: { ...c.stats, safety_flags: (c.stats.safety_flags || 0) + 1 } } : c));
+      return cardFreshness(card, changed).changedStats.includes("safety_flags");
+    }));
+    out.push(t("Knowledge freshness", "Approval given for an earlier version is not shown as approved", () => !effectiveReview({ ...card, version: 3 }, cardFreshness(card, cl)).approved));
+    out.push(t("Knowledge freshness", "A family that disappeared is reported as orphaned", () => cardFreshness({ ...card, id: "KC-none" }, cl).status === "orphaned"));
+  }
+
+  // ---- Outbound guard ----
+  {
+    const note = "Operator Priya on Line 7 saw machine HX-4471 leak oil near the east dock after lunch; lost 35 minutes.";
+    const S = buildSentinels([note]);
+    out.push(t("Outbound guard", "Verbatim note text inside a JSON request body is detected", () => scanText(JSON.stringify({ contents: [{ parts: [{ text: "Summarise: " + note }] }] }), S).includes("private_note")));
+    out.push(t("Outbound guard", "URL-encoded note text (Firestore WebChannel style) is detected", () => scanText("req0___data__=" + encodeURIComponent(JSON.stringify({ v: note.slice(10, 70) })), S).includes("private_note")));
+    out.push(t("Outbound guard", "A fingerprint payload passes the guard", () => scanText(JSON.stringify(buildFingerprint(base, SITE)), S).length === 0));
+    out.push(t("Outbound guard", "Planted canary tokens are detected", () => scanText(`{"x":"${CANARY_PREFIX}-abc123"}`, []).includes("canary")));
+    out.push(t("Outbound guard", "Fictional benchmark notes are not treated as private", () => {
+      const B = buildSentinels(["Raj on Line 3 says press P-104 started vibrating after the die change. Pressure dropped twice around 2 AM."]);
+      return { pass: B.length === 0, detail: `${B.length} sentinels` };
+    }));
+  }
+
+  // ---- Similarity evaluation (harder held-out set) ----
+  out.push(t("Similarity evaluation", "Evaluator covers every pair and reports both error types", () => {
+    const r = evaluateSimilarity();
+    const n = r.dataset.incidents;
+    return { pass: r.matching.pairs === (n * (n - 1)) / 2 && r.clustering.purity > 0 && r.clustering.purity <= 1, detail: `match P ${r.matching.precision.toFixed(2)} / R ${r.matching.recall.toFixed(2)} · cluster ARI ${r.clustering.ari.toFixed(2)} (reported, not a pass threshold)` };
+  }));
+  out.push(t("Similarity evaluation", "Adjusted Rand index is 1 for identical labelings and ~0 for unrelated ones", () => {
+    const a = [1, 1, 2, 2, 3, 3], b = ["x", "x", "y", "y", "z", "z"];
+    return Math.abs(adjustedRand(a, b) - 1) < 1e-9 && adjustedRand([1, 1, 1, 2, 2, 2], [1, 2, 3, 1, 2, 3]) < 0.01;
+  }));
+
   // ---- Game theory ----
+  out.push(t("Game theory", "Minimum incentive makes contributing weakly, then strictly, dominant", () => {
+    const p = { ...DEFAULT_PARAMS, g: 0.2 };
+    const m = minIncentive(p);
+    const at = analyze(payoffMatrix({ ...p, s: m.threshold }));
+    const above = analyze(payoffMatrix({ ...p, s: m.threshold + 0.01 }));
+    const below = analyze(payoffMatrix({ ...p, s: m.threshold - 0.01 }));
+    const weakOk = at.R >= at.T && at.S >= at.P;
+    return { pass: weakOk && above.dominant?.action === "C" && above.dominant.kind === "strictly dominant" && below.dominant?.action !== "C", detail: `threshold s = ${m.threshold.toFixed(2)}` };
+  }));
+  out.push(t("Game theory", "Net social welfare = participant utility − incentive cost", () => {
+    const sim = simulate({ seed: 4, params: { ...DEFAULT_PARAMS, s: 3 } });
+    const x = sim.totals;
+    return { pass: Math.abs(x.participantUtility - x.incentiveCost - x.netSocialWelfare) < 1e-9 && x.incentiveCost > 0, detail: `utility ${x.participantUtility.toFixed(0)}, incentive ${x.incentiveCost.toFixed(0)}` };
+  }));
+  out.push(t("Game theory", "Utility inequality never uses Gini on signed values", () => {
+    const x = simulate({ seed: 2 }).totals;
+    return !("utilityGini" in x) && x.utilitySpread.sd >= 0 && x.utilitySpread.min <= x.utilitySpread.max;
+  }));
+  out.push(t("Game theory", "Four scenarios differ only in the intended parameters", () => {
+    const sc = compareScenarios({ seed: 1, params: DEFAULT_PARAMS }, { incentive: 5, privacyReduction: 0.5, gating: 0.3 });
+    const P = Object.fromEntries(Object.entries(sc).map(([k, v]) => [k, v.params]));
+    return P.baseline.s === 0 && P.baseline.g === 0 && P.privacy.r === DEFAULT_PARAMS.r * 0.5 && P.privacy.s === 0 && P.incentives.r === DEFAULT_PARAMS.r && P.incentives.s === 5 && P.combined.s === 5 && P.combined.r === DEFAULT_PARAMS.r * 0.5;
+  }));
+  out.push(t("Game theory", "Multi-seed statistics cover the requested seeds", () => {
+    const m = multiSeed({ rounds: 15, params: DEFAULT_PARAMS }, {}, 8);
+    return { pass: Object.values(m).every((x) => x.seeds === 8 && x.minCoop <= x.meanCoop && x.meanCoop <= x.maxCoop && x.sdCoop >= 0), detail: `combined ${(m.combined.meanCoop * 100).toFixed(0)}% ± ${(m.combined.sdCoop * 100).toFixed(1)}` };
+  }));
   out.push(t("Game theory", "Default parameters form a Prisoner's Dilemma with withholding dominant", () => {
     const a = analyze(payoffMatrix(DEFAULT_PARAMS));
     return { pass: a.type === "Prisoner's Dilemma" && a.dominant?.action === "D" && a.pure.join() === "DD", detail: `${a.type}, equilibrium ${a.pure.join(", ")}` };

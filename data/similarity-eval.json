@@ -1,0 +1,366 @@
+{
+ "description": "Harder evaluation set for feature similarity and clustering. Written after the similarity weights (0.35/0.30/0.20/0.15) and thresholds (match 0.60, cluster 0.65) were fixed; not used to tune them. Ground-truth family = the true failure mechanism, which fingerprints do not contain directly. It deliberately includes families that share machine and trigger but differ in mechanism, under-reported symptoms, and missing or differently worded triggers.",
+ "created": "2026-11-25",
+ "families": {
+  "press_dieChange_coupling": "Hydraulic coupling loosens at die change",
+  "press_dieChange_tooling": "Die misaligned after die change (tooling, not hydraulic)",
+  "press_startup_coldfluid": "Cold hydraulic fluid at startup",
+  "conveyor_startup_belt": "Belt slip at startup",
+  "conveyor_load_bearing": "Bearing wear under higher load",
+  "compressor_load_cooling": "Cooling loss under load",
+  "welder_maint_sensor": "Sensor offset after maintenance",
+  "welder_startup_electrical": "Connector fault at startup"
+ },
+ "incidents": [
+  {
+   "id": "S01",
+   "family": "press_dieChange_coupling",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "pressure_drop",
+    "vibration"
+   ],
+   "trigger": "die_change"
+  },
+  {
+   "id": "S02",
+   "family": "press_dieChange_coupling",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "pressure_drop",
+    "vibration"
+   ],
+   "trigger": "die_change"
+  },
+  {
+   "id": "S03",
+   "family": "press_dieChange_coupling",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "abnormal_noise",
+    "pressure_drop",
+    "vibration"
+   ],
+   "trigger": "die_change"
+  },
+  {
+   "id": "S04",
+   "family": "press_dieChange_coupling",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "pressure_drop"
+   ],
+   "trigger": "die_change",
+   "hard": "symptom under-reported"
+  },
+  {
+   "id": "S05",
+   "family": "press_dieChange_coupling",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "pressure_drop",
+    "vibration"
+   ],
+   "trigger": "unknown",
+   "hard": "trigger not recorded"
+  },
+  {
+   "id": "S06",
+   "family": "press_dieChange_coupling",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "leak",
+    "pressure_drop",
+    "vibration"
+   ],
+   "trigger": "changeover",
+   "hard": "trigger worded as changeover"
+  },
+  {
+   "id": "S07",
+   "family": "press_dieChange_tooling",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "misalignment",
+    "vibration"
+   ],
+   "trigger": "die_change",
+   "hard": "same machine and trigger as the coupling family"
+  },
+  {
+   "id": "S08",
+   "family": "press_dieChange_tooling",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "quality_defect",
+    "vibration"
+   ],
+   "trigger": "die_change",
+   "hard": "same machine and trigger as the coupling family"
+  },
+  {
+   "id": "S09",
+   "family": "press_dieChange_tooling",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "misalignment",
+    "quality_defect"
+   ],
+   "trigger": "die_change"
+  },
+  {
+   "id": "S10",
+   "family": "press_dieChange_tooling",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "misalignment",
+    "quality_defect",
+    "vibration"
+   ],
+   "trigger": "die_change"
+  },
+  {
+   "id": "S11",
+   "family": "press_startup_coldfluid",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "abnormal_noise",
+    "pressure_drop"
+   ],
+   "trigger": "startup"
+  },
+  {
+   "id": "S12",
+   "family": "press_startup_coldfluid",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "abnormal_noise",
+    "pressure_drop"
+   ],
+   "trigger": "startup"
+  },
+  {
+   "id": "S13",
+   "family": "press_startup_coldfluid",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "pressure_drop"
+   ],
+   "trigger": "startup",
+   "hard": "symptom under-reported"
+  },
+  {
+   "id": "S14",
+   "family": "press_startup_coldfluid",
+   "equipment_type": "hydraulic_press",
+   "process": "stamping",
+   "symptoms": [
+    "pressure_drop",
+    "vibration"
+   ],
+   "trigger": "startup",
+   "hard": "shares symptoms with the coupling family"
+  },
+  {
+   "id": "S15",
+   "family": "conveyor_startup_belt",
+   "equipment_type": "conveyor",
+   "process": "material_handling",
+   "symptoms": [
+    "jam",
+    "misalignment"
+   ],
+   "trigger": "startup"
+  },
+  {
+   "id": "S16",
+   "family": "conveyor_startup_belt",
+   "equipment_type": "conveyor",
+   "process": "material_handling",
+   "symptoms": [
+    "misalignment"
+   ],
+   "trigger": "startup"
+  },
+  {
+   "id": "S17",
+   "family": "conveyor_startup_belt",
+   "equipment_type": "conveyor",
+   "process": "material_handling",
+   "symptoms": [
+    "abnormal_noise",
+    "jam",
+    "misalignment"
+   ],
+   "trigger": "startup"
+  },
+  {
+   "id": "S18",
+   "family": "conveyor_startup_belt",
+   "equipment_type": "conveyor",
+   "process": "material_handling",
+   "symptoms": [
+    "jam"
+   ],
+   "trigger": "unknown",
+   "hard": "trigger not recorded"
+  },
+  {
+   "id": "S19",
+   "family": "conveyor_load_bearing",
+   "equipment_type": "conveyor",
+   "process": "material_handling",
+   "symptoms": [
+    "abnormal_noise",
+    "overheating"
+   ],
+   "trigger": "load_increase"
+  },
+  {
+   "id": "S20",
+   "family": "conveyor_load_bearing",
+   "equipment_type": "conveyor",
+   "process": "material_handling",
+   "symptoms": [
+    "abnormal_noise",
+    "overheating",
+    "vibration"
+   ],
+   "trigger": "load_increase"
+  },
+  {
+   "id": "S21",
+   "family": "conveyor_load_bearing",
+   "equipment_type": "conveyor",
+   "process": "material_handling",
+   "symptoms": [
+    "abnormal_noise"
+   ],
+   "trigger": "load_increase"
+  },
+  {
+   "id": "S22",
+   "family": "conveyor_load_bearing",
+   "equipment_type": "conveyor",
+   "process": "material_handling",
+   "symptoms": [
+    "abnormal_noise",
+    "vibration"
+   ],
+   "trigger": "none_observed",
+   "hard": "no trigger observed"
+  },
+  {
+   "id": "S23",
+   "family": "compressor_load_cooling",
+   "equipment_type": "compressor",
+   "process": "utilities",
+   "symptoms": [
+    "overheating"
+   ],
+   "trigger": "load_increase"
+  },
+  {
+   "id": "S24",
+   "family": "compressor_load_cooling",
+   "equipment_type": "compressor",
+   "process": "utilities",
+   "symptoms": [
+    "overheating",
+    "pressure_drop"
+   ],
+   "trigger": "load_increase"
+  },
+  {
+   "id": "S25",
+   "family": "compressor_load_cooling",
+   "equipment_type": "compressor",
+   "process": "utilities",
+   "symptoms": [
+    "abnormal_noise",
+    "overheating"
+   ],
+   "trigger": "load_increase",
+   "hard": "same symptoms and trigger as the conveyor bearing family, different machine"
+  },
+  {
+   "id": "S26",
+   "family": "welder_maint_sensor",
+   "equipment_type": "welding_robot",
+   "process": "welding",
+   "symptoms": [
+    "quality_defect",
+    "sensor_fault"
+   ],
+   "trigger": "after_maintenance"
+  },
+  {
+   "id": "S27",
+   "family": "welder_maint_sensor",
+   "equipment_type": "welding_robot",
+   "process": "welding",
+   "symptoms": [
+    "sensor_fault"
+   ],
+   "trigger": "after_maintenance"
+  },
+  {
+   "id": "S28",
+   "family": "welder_maint_sensor",
+   "equipment_type": "welding_robot",
+   "process": "welding",
+   "symptoms": [
+    "misalignment",
+    "quality_defect",
+    "sensor_fault"
+   ],
+   "trigger": "after_maintenance"
+  },
+  {
+   "id": "S29",
+   "family": "welder_startup_electrical",
+   "equipment_type": "welding_robot",
+   "process": "welding",
+   "symptoms": [
+    "electrical_fault"
+   ],
+   "trigger": "startup"
+  },
+  {
+   "id": "S30",
+   "family": "welder_startup_electrical",
+   "equipment_type": "welding_robot",
+   "process": "welding",
+   "symptoms": [
+    "electrical_fault",
+    "sensor_fault"
+   ],
+   "trigger": "startup",
+   "hard": "shares a symptom with the sensor family"
+  },
+  {
+   "id": "S31",
+   "family": "welder_startup_electrical",
+   "equipment_type": "welding_robot",
+   "process": "welding",
+   "symptoms": [
+    "electrical_fault"
+   ],
+   "trigger": "after_maintenance",
+   "hard": "trigger overlaps with the sensor family"
+  }
+ ]
+}

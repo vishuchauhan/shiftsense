@@ -1,3 +1,4 @@
+import { cardIdFor } from "./freshness.js";
 // Cloud knowledge cards. Cloud Gemini only ever sees fingerprints (allowlisted enums + IDs).
 // Code decides which incidents belong together and computes every number; the model explains.
 // Any evidence ID the model cites that is not in the cluster is rejected.
@@ -7,7 +8,7 @@ import { checkCitations } from "./citations.js";
 import { POLICY } from "./routing.js";
 import { logBlocked } from "./store.js";
 import { ai, timed } from "./ai.js";
-import { db, authReady } from "./firebase.js";
+import { db, auth, authReady } from "./firebase.js";
 
 const cardSchema = Schema.object({
   properties: {
@@ -74,8 +75,7 @@ export async function generateCard(cluster) {
 }
 
 export function cardId(cluster) {
-  const s = cluster.signature;
-  return `KC-${s.equipment_type}-${s.trigger}`.replace(/_/g, "-");
+  return cardIdFor(cluster.signature);
 }
 
 /** Store the card. Numbers come from code (cluster.stats), text from the model. Each regeneration bumps the version. */
@@ -111,9 +111,18 @@ export async function saveCard(cluster, card) {
 }
 
 /** Level 3: a person records review. Generated text is never treated as an approved procedure automatically. */
-export async function setCardReview(id, status, note = "") {
+export async function setCardReview(id, status, note = "", version = 1) {
   if (!["generated", "reviewed", "approved"].includes(status)) throw new Error("bad review status");
-  await updateDoc(doc(db, "knowledge_cards", id), { review_status: status, review_note: String(note).slice(0, 300), reviewed_at: serverTimestamp() });
+  await authReady.catch(() => {});
+  // reviewed_version binds the decision to the card version the reviewer saw. Regeneration replaces the
+  // document without review fields, so an earlier approval never carries over to new text.
+  await updateDoc(doc(db, "knowledge_cards", id), {
+    review_status: status,
+    review_note: String(note).slice(0, 300),
+    reviewed_at: serverTimestamp(),
+    reviewed_by: auth.currentUser?.uid || "",
+    reviewed_version: version,
+  });
 }
 
 export function watchCards(callback) {

@@ -1,9 +1,9 @@
 // ShiftSense offline app shell.
 // Strategy: network-first for same-origin GET requests, falling back to the cache when offline.
 // Bump CACHE_VERSION on releases that change caching behaviour; old caches are deleted on activate.
-const CACHE_VERSION = "v3";
+const CACHE_VERSION = "v4";
 const CACHE = `shiftsense-shell-${CACHE_VERSION}`;
-const SHELL = ["/", "/index.html", "/favicon.svg"];
+const SHELL = ["/", "/index.html", "/favicon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));

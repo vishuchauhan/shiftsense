@@ -102,7 +102,7 @@ export function buildFingerprint(incident, siteToken, { resolutionVerified = fal
     site_token: siteToken,
   };
   // An operator can only vouch for a fix that exists.
-  fp.resolution_verified = resolutionVerified === true && fp.resolution_category !== "none";
+  fp.resolution_verified = resolutionVerified === true && fp.resolution_category !== "none" && fp.status === "resolved";
   validateFingerprint(fp);
   return fp;
 }
@@ -121,6 +121,7 @@ export function validateFingerprint(fp) {
     }
   }
   if (typeof fp.safety_flag !== "boolean") throw new Error("safety_flag must be boolean");
+  if (fp.resolution_verified && fp.status !== "resolved") throw new Error("a verified fix requires status resolved");
   if (typeof fp.resolution_verified !== "boolean") throw new Error("resolution_verified must be boolean");
   if (fp.resolution_verified && fp.resolution_category === "none") throw new Error("cannot verify a missing fix");
   if (!/^site_[a-z0-9]{8}$/.test(fp.site_token)) throw new Error("Bad site_token");

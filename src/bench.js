@@ -100,3 +100,35 @@ export async function runBenchmark(name, extract, { split = "heldout", onProgres
   saveResults(all);
   return summary;
 }
+
+/** A dated, self-describing benchmark report for download. Contains fictional notes' IDs and scores only. */
+export function buildReport(results = loadResults()) {
+  const strip = (r) => r && { ...r, rows: r.rows.map(({ id, tags, ms, ok, online, raw, checked, safetyOk, leaked, error }) => ({ id, tags, ms, ok, online, raw_accuracy: raw?.accuracy ?? null, checked_accuracy: checked?.accuracy ?? null, fields: checked?.fields ?? null, safetyOk, leaked, error })) };
+  return {
+    report: "ShiftSense live model benchmark",
+    generated_at: new Date().toISOString(),
+    dataset: { file: "data/bench-notes.json", notes: NOTES.length, heldout: NOTES.filter((n) => n.split === "heldout").length, dev: NOTES.filter((n) => n.split === "dev").length },
+    environment: typeof navigator !== "undefined" ? { userAgent: navigator.userAgent, hardwareConcurrency: navigator.hardwareConcurrency ?? null } : {},
+    note: "Measured in one browser session. Small sample; single annotator labels. Held-out notes were not used to tune prompts or rules.",
+    results: { on_device: strip(results.on_device) || null, cloud: strip(results.cloud) || null },
+  };
+}
+
+export function reportCSV(results = loadResults()) {
+  const head = ["model", "split", "run_at", "note_id", "tags", "ok", "online", "ms", "raw_accuracy", "checked_accuracy", "safety_ok", "secrets_leaked", "error"];
+  const q = (v) => (v == null ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  const lines = [head.join(",")];
+  for (const r of [results.on_device, results.cloud].filter(Boolean))
+    for (const x of r.rows) lines.push([r.name, r.split, new Date(r.at).toISOString(), x.id, x.tags.join(" "), x.ok, x.online, x.ms, x.raw?.accuracy?.toFixed(4), x.checked?.accuracy?.toFixed(4), x.safetyOk, (x.leaked || []).length, x.error].map(q).join(","));
+  return lines.join("\n");
+}
+
+/** A report saved into the build (public/benchmark-report.json) by the developer. Absent until one is committed. */
+export async function loadSavedReport() {
+  try {
+    const r = await fetch("/benchmark-report.json", { cache: "no-store" });
+    if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) return null;
+    const j = await r.json();
+    return j?.report === "ShiftSense live model benchmark" ? j : null;
+  } catch { return null; }
+}

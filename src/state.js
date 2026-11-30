@@ -91,3 +91,21 @@ export function start() {
   setInterval(checkAppCheck, 5 * 60 * 1000);
   auth.onAuthStateChanged?.((u) => update({ uid: u?.uid || null }));
 }
+
+/**
+ * One model state for the whole app:
+ *   available (not loaded) · downloading · warming · ready · unsupported · failed
+ * "unsupported" comes from Chrome's own availability answer; "failed" means preparation was tried and failed.
+ */
+export function modelState(m = state.model) {
+  if (m.status === "ready") return { key: "ready", label: "Ready", tone: "green" };
+  if (m.status === "downloading") return { key: "downloading", label: `Downloading ${m.progress || 0}%`, tone: "blue" };
+  if (m.status === "warming") return { key: "warming", label: "Warming up", tone: "blue" };
+  if (m.status === "unavailable") return { key: "failed", label: "Preparation failed", tone: "red" };
+  const a = m.availability;
+  if (a === "unavailable") return { key: "unsupported", label: "Not supported on this device", tone: "red" };
+  if (a === "unknown" && !globalThis.LanguageModel) return { key: "unsupported", label: "Prompt API not found in this browser", tone: "red" };
+  if (a === "downloadable" || a === "downloading") return { key: "available", label: "Available to download", tone: "amber" };
+  return { key: "available", label: a === "available" ? "Available, not loaded" : "Not prepared", tone: "amber" };
+}
+

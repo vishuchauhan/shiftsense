@@ -1,6 +1,6 @@
 // Economic Intelligence: downtime exposure ranges, Pareto, sensitivity, scenarios. Plain arithmetic, local assumptions.
 import { state, subscribe, families, clusters } from "../state.js";
-import { familyEconomics, pareto, sensitivity, allocate, knowledgeValue, loadSettings, saveSettings, DEFAULT_SETTINGS } from "../economics.js";
+import { familyEconomics, pareto, sensitivity, allocate, safetyObligations, monteCarloSensitivity, knowledgeValue, loadSettings, saveSettings, DEFAULT_SETTINGS } from "../economics.js";
 import { cardId } from "../knowledge.js";
 import { esc, nice, money, moneyK, num, pct, render } from "../ui/dom.js";
 import { panel, pageHead, btn, badge, emptyState, callout, kpi } from "../ui/components.js";
@@ -49,6 +49,9 @@ function view() {
   const sens = sensitivity(fams, settings);
   const alloc = allocate(rows, settings.budgetHours);
   const kv = knowledgeValue(state.reuse, settings);
+  const safety = safetyObligations(rows);
+  const mc = monteCarloSensitivity(fams, settings, { draws: 500, spread: 0.5, seed: 7 });
+  const T = (t) => `<span class="trunc" title="${esc(t)}">${esc(t)}</span>`;
   const total = rows.reduce((t, r) => ({ low: t.low + r.cost.low, mid: t.mid + r.cost.mid, high: t.high + r.cost.high }), { low: 0, mid: 0, high: 0 });
   const byFreq = [...rows].sort((a, b) => b.incidents - a.incidents)[0];
   const byCost = p[0];
@@ -58,10 +61,10 @@ function view() {
   return `${head}
   ${callout("blue", `Costs and assumptions are stored only in this browser and are never shared with the network. Downtime ranges use band limits (e.g. 15–60 min → 15 / 38 / 60); the open-ended “over 4 h” band uses your explicit cap of <b>${settings.overFourHourCap} min</b>${openEnded ? ` (${openEnded} incident${openEnded > 1 ? "s" : ""} affected)` : ""}.`, "lock")}
   <div class="grid g4 mt2">
-    ${kpi("Historical downtime burden", moneyK(total.mid), `range ${moneyK(total.low)} – ${moneyK(total.high)}`)}
+    ${kpi("Historical downtime burden", moneyK(total.mid), `estimated from past incidents · range ${moneyK(total.low)} – ${moneyK(total.high)}`)}
     ${kpi("Families analysed", rows.length, `${rows.reduce((t, r) => t + r.incidents, 0)} incidents`)}
-    ${kpi("Most frequent", esc(byFreq.title), `${byFreq.incidents} incidents`)}
-    ${kpi("Highest cost", esc(byCost.title), `${pct(byCost.share)} of burden`, byFreq.id !== byCost.id ? "amber" : "")}
+    ${kpi("Most frequent", T(byFreq.title), `${byFreq.incidents} incidents`)}
+    ${kpi("Highest cost", T(byCost.title), `${pct(byCost.share)} of burden`, byFreq.id !== byCost.id ? "amber" : "")}
   </div>
   ${byFreq.id !== byCost.id ? callout("amber", `<b>Frequency and cost disagree.</b> “${esc(byFreq.title)}” happens most often, but “${esc(byCost.title)}” costs the most. Prioritising by incident count alone would start with the wrong problem.`, "alert") : ""}
 
@@ -83,34 +86,42 @@ function view() {
   </div>
 
   ${panel("Family economics and intervention scenarios", `
-    <div class="table-wrap"><table class="tbl"><thead><tr><th>Family</th><th class="r">Incidents</th><th class="r">Open</th><th class="r">Downtime (min) low · mid · high</th><th class="r">Cost range</th><th class="r">Avoidable (${settings.reductionPct}%)</th><th class="r">Intervention cost ($)</th><th class="r">Expected net benefit</th><th class="r">Hours</th></tr></thead><tbody>
-    ${p.map((r) => `<tr><td><b>${esc(r.title)}</b><div class="muted small">${esc(r.id)} · ${money(r.ratePerMin)}/min</div></td><td class="r">${r.incidents}</td><td class="r">${r.open}</td>
+    <div class="table-wrap"><table class="tbl"><thead><tr><th>Family</th><th class="r">Incidents</th><th class="r">Open</th><th class="r">Downtime (min) low · mid · high</th><th class="r">Historical cost range</th><th class="r">Hypothetical gross avoided loss (${settings.reductionPct}%)</th><th class="r">Intervention cost ($)</th><th class="r">Expected net benefit</th><th class="r">Hours</th></tr></thead><tbody>
+    ${p.map((r) => `<tr><td><b>${T(r.title)}</b>${r.safetyFlags ? " " + badge("safety", "red") : ""}<div class="muted small">${esc(r.id)} · ${money(r.ratePerMin)}/min</div></td><td class="r">${r.incidents}</td><td class="r">${r.open}</td>
       <td class="r">${num(r.minutes.low)} · <b>${num(r.minutes.mid)}</b> · ${num(r.minutes.high)}</td><td class="r">${moneyK(r.cost.low)} – ${moneyK(r.cost.high)}</td>
       <td class="r">${moneyK(r.avoided.mid)}<div class="muted small">${moneyK(r.avoided.low)}–${moneyK(r.avoided.high)}</div></td>
       <td class="r"><input type="number" min="0" step="1000" style="width:110px" data-ic="${esc(r.id)}" value="${r.interventionCost ?? ""}" placeholder="optional" aria-label="Intervention cost for ${esc(r.title)}"/></td>
       <td class="r">${r.netBenefit ? `<b style="color:var(--${r.netBenefit.mid >= 0 ? "green" : "red"})">${moneyK(r.netBenefit.mid)}</b><div class="muted small">${moneyK(r.netBenefit.low)}–${moneyK(r.netBenefit.high)}</div>` : `<span class="muted small">enter a cost</span>`}</td>
       <td class="r"><input type="number" min="1" style="width:64px" data-hours="${esc(r.id)}" value="${r.hours}" aria-label="Engineering hours for ${esc(r.title)}"/></td></tr>`).join("")}
     </tbody></table></div>
-    <p class="muted small mt">Expected net benefit = hypothetical avoided loss − intervention cost. These are scenarios built from your assumptions, not forecasts.</p>`, { cls: "mt2" })}
+    <p class="muted small mt"><b>Historical cost</b> is the estimated burden of incidents that already happened. <b>Gross avoided loss</b> is a hypothetical future benefit: if the same burden recurred and the fix removed ${settings.reductionPct}% of it. <b>Net benefit</b> = gross avoided loss − intervention cost, shown only when you enter a cost. These are scenarios built from your assumptions, not forecasts.</p>`, { cls: "mt2" })}
+
+  ${panel("Sensitivity: does the priority hold?", `
+      <div class="table-wrap"><table class="tbl heat"><thead><tr><th>Family</th>${sens.scenarios.map((s) => `<th class="c" title="${esc(s.label)}">${esc(s.short)}</th>`).join("")}<th class="c">Robust top-2</th></tr></thead><tbody>
+      ${sens.summary.map((s) => `<tr><td style="min-width:200px">${T(s.title)}</td>${sens.scenarios.map((sc) => { const rk = s.ranks[sc.id]; return `<td class="hc" data-l="${rk === 1 ? 4 : rk === 2 ? 3 : rk === 3 ? 2 : rk <= 5 ? 1 : 0}" title="${esc(s.title)} · ${esc(sc.label)}: rank ${rk}">${rk}</td>`; }).join("")}<td class="c">${s.robust ? badge("yes", "green") : badge("no", "neutral")}</td></tr>`).join("")}
+      </tbody></table></div>
+      <p class="muted small mt">Rank of each family under ${sens.scenarios.length} scenarios; darker = higher priority (hover a cell or column for details). These scenarios move every machine's cost together.</p>`, { sub: "Shared multipliers across all equipment", cls: "mt2" })}
+
+  ${panel("Independent cost uncertainty per equipment type", `
+      <div class="table-wrap"><table class="tbl heat"><thead><tr><th>Family</th><th>Equipment</th><th class="c">P(rank 1)</th><th class="c">P(top ${mc.topK})</th><th class="c">Mean rank</th></tr></thead><tbody>
+      ${mc.rows.map((r) => `<tr><td style="min-width:200px">${T(r.title)}</td><td class="small">${nice(r.equipment_type)}</td><td class="hc" data-l="${Math.min(4, Math.round(r.pTop1 * 4))}">${pct(r.pTop1)}</td><td class="hc" data-l="${Math.min(4, Math.round(r.pTopK * 4))}">${pct(r.pTopK)}</td><td class="c">${r.meanRank.toFixed(1)}</td></tr>`).join("")}
+      </tbody></table></div>
+      <p class="muted small mt">${mc.draws} seeded draws (seed ${mc.seed}). In each draw every equipment type's cost per minute is scaled by its own independent factor between ×${(1 - mc.spread).toFixed(1)} and ×${(1 + mc.spread).toFixed(1)}, and each family's downtime is drawn between its low and high band totals. A family that stays near 100% is a robust priority whatever the true costs are.</p>`, { sub: "Monte Carlo, reproducible", cls: "mt2" })}
 
   <div class="grid g2 mt2">
-    ${panel("Sensitivity: does the priority hold?", `
-      <div class="table-wrap"><table class="tbl"><thead><tr><th>Family</th>${sens.scenarios.map((s) => `<th class="c" title="${esc(s.label)}">${esc(s.id)}</th>`).join("")}<th class="c">Robust top-2</th></tr></thead><tbody>
-      ${sens.summary.map((s) => `<tr><td>${esc(s.title)}</td>${sens.scenarios.map((sc) => `<td class="c">${s.ranks[sc.id] === 1 ? "<b>1</b>" : s.ranks[sc.id]}</td>`).join("")}<td class="c">${s.robust ? badge("yes", "green") : badge("no", "neutral")}</td></tr>`).join("")}
-      </tbody></table></div>
-      <p class="muted small mt">Rank of each family under ${sens.scenarios.length} scenarios: ${sens.scenarios.map((s) => `<b>${esc(s.id)}</b> ${esc(s.label)}`).join("; ")}.</p>`, { sub: "Families that stay in the top two across low/high downtime and cost assumptions" })}
     ${panel("Maintenance resource allocation", `
-      <p class="small">With <b>${settings.budgetHours} engineering hours</b>, pick families by benefit per hour:</p>
-      <div class="list mt">${alloc.ranked.map((r) => `<div class="list-item"><span class="dot ${r.selected ? "green" : ""}"></span><div class="grow"><b>${esc(r.title)}</b><div class="muted small">${r.hours} h · ${moneyK(r.benefit)} ${r.netBenefit ? "net benefit" : "avoidable"} · ${moneyK(r.perHour)}/h</div></div>${r.selected ? badge("selected", "green") : badge("not funded", "neutral")}</div>`).join("")}</div>
-      <p class="mt small">Scenario value of the selected set: <b>${moneyK(alloc.benefit)}</b> using ${alloc.hoursUsed} of ${settings.budgetHours} hours.</p>`, { sub: "Greedy selection by value per engineering hour (scenario)" })}
-  </div>
-
-  ${panel("Value of reusing knowledge", `
+      ${safety.length ? callout("red", `<b>Safety obligations, handled first and outside this optimisation:</b> ${safety.map((f) => `${esc(f.title)} (${f.safetyFlags} safety-flagged incident${f.safetyFlags > 1 ? "s" : ""})`).join("; ")}. These are not traded off against payback.`, "alert") : ""}
+      <p class="small mt">With <b>${settings.budgetHours} engineering hours</b>, the set below gives the highest total benefit (${esc(alloc.method)}):</p>
+      <div class="list mt">${alloc.ranked.map((r) => `<div class="list-item"><span class="dot ${r.selected ? "green" : ""}"></span><div class="grow"><b>${T(r.title)}</b><div class="muted small">${r.hours} h · ${moneyK(r.benefit)} ${r.benefitKind === "net" ? "net benefit" : "gross avoided loss (no cost entered)"} · ${moneyK(r.perHour)}/h</div></div>${r.selected ? badge("selected", "green") : !r.eligible ? badge("excluded: benefit ≤ 0", "red") : badge("not funded", "neutral")}</div>`).join("")}</div>
+      <p class="mt small">Scenario value of the selected set: <b>${moneyK(alloc.benefit)}</b> using ${alloc.hoursUsed} of ${settings.budgetHours} hours.${alloc.greedy.benefit < alloc.benefit - 0.5 ? ` A greedy pick by value per hour would reach only ${moneyK(alloc.greedy.benefit)}.` : ""}</p>
+      ${alloc.usesGross ? `<p class="muted small">Some selected families have no intervention cost entered, so their gross avoided loss is used. Enter costs in the table above for a true net comparison.</p>` : ""}`, { sub: "Exact optimisation within the hours budget (scenario)" })}
+    ${panel("Value of reusing knowledge", `
     <div class="grid g4">
       ${kpi("Measured reuse events", kv.measuredEvents, kv.syntheticEvents ? `${kv.syntheticEvents} are synthetic demo events` : "recorded by operators")}
       ${kpi("Assumed minutes saved / reuse", kv.assumedMinutesPerReuse, "assumption, editable above")}
       ${kpi("Average cost per minute", money(kv.assumedRatePerMin), "from your equipment rates")}
       ${kpi("Hypothetical value", moneyK(kv.hypotheticalValue), "not realised savings", "blue")}
     </div>
-    <p class="muted small mt">Measured: how many times operators recorded that an existing card helped. Assumed: how much investigation time each reuse saved. Realised savings are not claimed without measured outcomes.</p>`, { cls: "mt2" })}`;
+    <p class="muted small mt">Measured: how many times operators recorded that an existing card helped. Assumed: how much investigation time each reuse saved. Realised savings are not claimed without measured outcomes.</p>`, {})}
+  </div>`;
 }

@@ -1,5 +1,6 @@
 // Operator Studio: capture → on-device structuring → code checks → human review → share → state-aware insight.
-import { state, subscribe, update, families, siteLabel } from "../state.js";
+import { state, subscribe, update, families, clusters, siteLabel, modelState } from "../state.js";
+import { cardFreshness, effectiveReview } from "../freshness.js";
 import { prepareDeviceModel, warmUp, extractIncident, explainEvidence, deviceAvailability } from "../ai.js";
 import { verifyIncident, buildFingerprint, VOCAB } from "../privacy.js";
 import { savePrivateIncident, loadPrivateIncidents, shareFingerprint, loadDraft, saveDraft, clearDraft, recordReuse, logBlocked } from "../store.js";
@@ -178,6 +179,10 @@ function currentInsight() {
 function refreshDynamic(el) {
   const m = el.querySelector("#modelBox");
   if (m) m.innerHTML = modelBox();
+  const mi = el.querySelector("#modelInline");
+  if (mi) mi.outerHTML = modelInline();
+  const ex = el.querySelector('[data-action="extract"]');
+  if (ex) ex.disabled = state.model.status !== "ready" || S.phase === "processing";
   const ins = el.querySelector("#insight");
   if (ins && S.fingerprint) ins.innerHTML = insightBody();
   const q = el.querySelector("#queue");
@@ -198,7 +203,13 @@ function view() {
       ${panel("Offline queue and local history", `<div id="queue">${queueBody()}</div>`)}
     </div>
     <div class="stack">
-      ${S.phase === "capture" ? panel("Structured incident", emptyState("Nothing structured yet", "Write the note, then structure it on-device. If the model is unavailable, fill in the fields manually.")) : ""}
+      ${S.phase === "capture" ? panel("What happens next", `<ol class="guide">
+        <li><b>Write the note in your own words.</b><span class="muted small">Names, machine tags and exact times stay on this device.</span></li>
+        <li><b>Structure it on-device.</b><span class="muted small">Gemini Nano fills fixed categories; code checks remove unsupported causes, fixes and safety claims.</span></li>
+        <li><b>Review and correct.</b><span class="muted small">You are the final authority on every field.</span></li>
+        <li><b>Approve the fingerprint.</b><span class="muted small">Only fixed categories and a site pseudonym can be shared; it queues offline.</span></li>
+        <li><b>Get evidence from other plants.</b><span class="muted small">Similar incidents and knowledge cards, ranked by code. Safety incidents get procedure guidance only.</span></li></ol>
+        <p class="muted small mt">A sample note is pre-filled so you can try it. ${state.model.status === "ready" ? "The model is ready." : "Prepare the model next to the button on the left, or fill in manually."}</p>`, { sub: "Nothing has been structured yet" }) : ""}
       ${S.phase === "processing" ? panel("Structuring on this device…", `<div class="stack"><div class="skeleton" style="width:70%"></div><div class="skeleton" style="width:90%"></div><div class="skeleton" style="width:55%"></div><p class="muted small">Gemini Nano is reading the note locally. You can keep typing; the note being processed was captured when you pressed the button.</p></div>`) : ""}
       ${S.phase === "review" || S.phase === "shared" ? reviewPanels() : ""}
     </div>
@@ -214,23 +225,30 @@ function captureBody() {
     </div>
     <label class="field">What happened?<textarea id="note" class="big-input" rows="6" placeholder="e.g. Conveyor jammed at startup, belt looked loose, 20 min lost">${esc(S.note)}</textarea></label>
     ${S.error && S.phase === "capture" ? callout("red", esc(S.error), "alert") : ""}
+    ${modelInline()}
     <div class="row">
       ${btn(S.phase === "processing" ? "Structuring…" : "Structure on-device", { action: "extract", tone: "primary lg", ic: "zap", disabled: state.model.status !== "ready" || S.phase === "processing" })}
       ${btn("Fill in manually", { action: "manual", tone: "lg", ic: "operator" })}
     </div>
-    ${state.model.status !== "ready" ? `<p class="muted small">Prepare the on-device model first, or fill in the fields manually. Private notes never fall back to the cloud.</p>` : ""}
   </div>`;
 }
 
+function modelInline() {
+  const st = modelState(), m = state.model;
+  const busy = st.key === "downloading" || st.key === "warming";
+  return `<div class="model-inline" id="modelInline">${badge(`Gemini Nano: ${st.label}`, st.tone, "cpu")}
+    ${busy ? `<div class="progress" role="progressbar" aria-valuenow="${m.progress || 0}" aria-valuemin="0" aria-valuemax="100"><span style="width:${st.key === "warming" ? 100 : m.progress || 0}%"></span></div>` : ""}
+    ${st.key === "available" || st.key === "failed" ? btn(st.key === "failed" ? "Retry preparing" : "Prepare model", { action: "prepare", tone: "sm" }) : ""}
+    ${st.key === "unsupported" || st.key === "failed" ? `<span class="small muted">Use <b>Fill in manually</b>. Notes never fall back to the cloud.</span>` : ""}</div>`;
+}
+
 function modelBox() {
-  const m = state.model;
-  const tone = m.status === "ready" ? "green" : m.status === "unavailable" ? "red" : "amber";
-  const label = { ready: "Ready", downloading: `Downloading ${m.progress}%`, warming: "Warming up", unavailable: "Unavailable", not_prepared: "Not prepared" }[m.status] || m.status;
-  return `<div class="row">${badge(label, m.status === "not_prepared" ? "neutral" : tone, "cpu")}
+  const m = state.model, st = modelState();
+  return `<div class="row">${badge(st.label, st.tone, "cpu")}
       <span class="muted small">Chrome reports: ${esc(m.availability)}</span><span class="spacer"></span>
-      ${m.status === "ready" ? "" : btn(m.status === "downloading" || m.status === "warming" ? "Preparing…" : "Prepare model", { action: "prepare", tone: "primary", disabled: m.status === "downloading" || m.status === "warming" })}</div>
+      ${st.key === "available" || st.key === "failed" ? btn(st.key === "failed" ? "Retry preparing" : "Prepare model", { action: "prepare", tone: "primary" }) : ""}</div>
     <dl class="kv mt"><dt>Model preparation</dt><dd>${secs(m.prepareMs)}</dd><dt>Warm-up (setup, not counted as inference)</dt><dd>${secs(m.warmMs)}</dd></dl>
-    ${m.status === "unavailable" ? callout("red", `${esc(m.error || "The on-device model could not be prepared.")} Use <b>Fill in manually</b>. Private tasks never fall back to the cloud.`, "alert") : ""}`;
+    ${st.key === "failed" ? callout("red", `${esc(m.error || "The on-device model could not be prepared.")} Use <b>Fill in manually</b>. Private tasks never fall back to the cloud.`, "alert") : st.key === "unsupported" ? callout("amber", "This browser or device cannot run Gemini Nano. ShiftSense does not send private notes to the cloud instead: fill in the fields manually, or use a supported Chrome desktop.", "alert") : ""}`;
 }
 
 function queueBody() {
@@ -277,6 +295,13 @@ function reviewPanels() {
   ${panel("Insight for this incident", `<div id="insight">${insightBody()}</div>`, { sub: "State-aware. Evidence is ranked by code; Gemini Nano may only explain a selected item, on-device." })}`;
 }
 
+function reviewBadge(k) {
+  const fr = cardFreshness(k, clusters());
+  const eff = effectiveReview(k, fr);
+  if (eff.status === "outdated" || fr.status !== "current") return badge(fr.status === "current" ? eff.label : "out of date: evidence changed", "amber") + (eff.status === "outdated" ? ` <span class="small muted">not an approved procedure</span>` : "");
+  return badge(eff.status === "generated" ? "AI-generated, not reviewed" : eff.label, eff.approved ? "green" : eff.status === "reviewed" ? "blue" : "amber");
+}
+
 function insightBody() {
   const ins = currentInsight();
   if (!ins) return emptyState("No insight yet");
@@ -296,7 +321,7 @@ function insightBody() {
   if (ins.card && ins.mode !== "safety") {
     const k = ins.card;
     parts.push(`<div class="list-item"><span class="score" title="Feature similarity, not the probability of the same root cause">${Math.round(ins.similarity * 100)}%</span><div class="grow"><b>${esc(k.title)}</b>
-      <div class="muted small">${esc(k.id)} · feature similarity · seen ${k.stats?.incidents}× across ${k.stats?.sites} plants · ${badge(k.review_status || "generated", k.review_status === "approved" ? "green" : k.review_status === "reviewed" ? "blue" : "amber")} ${state.cardsFromCache ? badge("offline copy", "neutral") : ""}</div></div>
+      <div class="muted small">${esc(k.id)} · feature similarity · seen ${k.stats?.incidents}× across ${k.stats?.sites} plants · ${reviewBadge(k)} ${state.cardsFromCache ? badge("offline copy", "neutral") : ""}</div></div>
       <button class="btn sm" data-action="reuse" data-card="${esc(k.id)}">${icon("check")}This helped</button></div>`);
   }
 
