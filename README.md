@@ -8,7 +8,7 @@ ShiftSense is a privacy-first industrial intelligence network built on **Firebas
 
 Built for #BuildHybridAI · Platform: **Web (Chrome)** · Apache 2.0
 
-**▶ Demo video (3 min):** https://youtu.be/EJme_HZeCSE
+**▶ Demo video (3 min):** https://youtu.be/DEAJ1d_0NB4
 
 ## How it works
 
